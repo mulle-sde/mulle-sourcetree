@@ -49,7 +49,10 @@ Usage:
    row to the table of the other sourcetree. The edge is anchored to the
    row and labelled with the UUID of the connecting node. Nodes are
    deduplicated by UUID. Edges to embedded dependencies (no-build,no-share)
-   use a round arrowhead (dot) in gray.
+   use a round gray arrowhead (dot). Embedded rows inherit the fill color
+   of the embedding sourcetree, with the top level repository being yellow.
+   By default embedded repositories that are not part of the top level
+   repository are hidden.
 
    Repositories must have been synced (mulle-sourcetree sync) for the walk
    to be complete.
@@ -60,6 +63,7 @@ Options:
    -r|--recurse|--recursive : recurse through shared dependencies (default)
    --share           : operate on the shared/stash sourcetree
    --flat            : only the current sourcetree
+   --embedded        : also show embedded repositories outside the top level
    --no-dedupe       : do not deduplicate nodes by UUID
    --dedupe-mode <m> : dedupe mode for the walk (${GRAPHVIZ_DEDUPE_MODE})
    --max-level <n>   : maximum recursion depth
@@ -67,10 +71,77 @@ Options:
 
 Environment:
    GRAPHVIZ_DEDUPE_MODE : dedupe mode for the walk (nodeline)
+   GRAPHVIZ_EMBEDDED    : show embedded repositories outside top level (NO)
    GRAPHVIZ_NODETYPES   : filter node types (ALL)
    GRAPHVIZ_MAX_LEVEL   : maximum recursion depth
 EOF
    exit 1
+}
+
+
+# an embedded dependency carries both no-build and no-share
+#
+sourcetree::graphviz::marks_is_embedded()
+{
+   case ",${1}," in
+      *,no-build,*)
+         case ",${1}," in
+            *,no-share,*)
+               return 0
+            ;;
+         esac
+      ;;
+   esac
+   return 1
+}
+
+
+# track whether the sourcetree at a certain walk level belongs to the
+# top level repository (either it is the top level itself or it is embedded
+# in a sourcetree that belongs to the top level repository)
+#
+sourcetree::graphviz::r_top_level()
+{
+   local level="$1"
+
+   if [ "${level}" -eq 0 ]
+   then
+      RVAL='YES'
+      return
+   fi
+
+   eval "RVAL=\"\${SOURCETREE_GRAPHVIZ_TOP_LEVEL_${level}:-NO}\""
+}
+
+
+sourcetree::graphviz::set_top_level()
+{
+   local level="$1"
+   local value="$2"
+
+   eval "SOURCETREE_GRAPHVIZ_TOP_LEVEL_${level}=\"${value}\""
+}
+
+
+sourcetree::graphviz::will_descend()
+{
+   local nextlevel
+
+   nextlevel=$((WALK_LEVEL + 1))
+
+   if sourcetree::graphviz::marks_is_embedded "${_marks}"
+   then
+      sourcetree::graphviz::r_top_level "${WALK_LEVEL}"
+      if [ "${RVAL}" != 'YES' ]
+      then
+         sourcetree::graphviz::set_top_level "${nextlevel}" 'NO'
+         return 1
+      fi
+      sourcetree::graphviz::set_top_level "${nextlevel}" 'YES'
+   else
+      sourcetree::graphviz::set_top_level "${nextlevel}" 'NO'
+   fi
+   return 0
 }
 
 
@@ -108,6 +179,16 @@ sourcetree::graphviz::visit()
    ischild='NO'
    childcf=''
    childroot=''
+
+   if [ "${SOURCETREE_GRAPHVIZ_SHOW_EMBEDDED}" != 'YES' ] && \
+      sourcetree::graphviz::marks_is_embedded "${NODE_MARKS}"
+   then
+      sourcetree::graphviz::r_top_level "${WALK_LEVEL}"
+      if [ "${RVAL}" != 'YES' ]
+      then
+         return 0
+      fi
+   fi
 
    if [ "${WALK_LEVEL}" -eq 0 ]
    then
@@ -204,6 +285,31 @@ sourcetree::graphviz::emit()
          return( has_no_build && has_no_share )
       }
 
+      # the top level sourcetree is yellow, embedded sourcetrees inherit
+      # the color of their embeddor, shared sourcetrees have no fill
+      function treecolor( t,   p, c)
+      {
+         if( t == rootds )
+            return "yellow"
+         if( t in colorcache )
+            return colorcache[t]
+         if( !(t in embedparent) )
+            return ""
+         colorcache[t] = ""
+         p = embedparent[t]
+         c = treecolor( p)
+         colorcache[t] = c
+         return c
+      }
+
+      function embedded_bg( t,   c)
+      {
+         c = treecolor( t)
+         if( c == "" )
+            return ""
+         return " BGCOLOR=\"" c "\""
+      }
+
       BEGIN {
          n = 0
          nt = 0
@@ -227,6 +333,9 @@ sourcetree::graphviz::emit()
          cds[i]    = $9
          cflag[i]  = $11
 
+         if( rootds == "" )
+            rootds = $1
+
          if( ! ($1 in tree))
          {
             tree[$1] = 1
@@ -241,6 +350,9 @@ sourcetree::graphviz::emit()
          # config), so remember its header info from the parent
          if( $11 == "YES" && $9 != "")
          {
+            if( is_embedded( $6) && !($9 in embedparent))
+               embedparent[$9] = $1
+
             if( ! ($9 in tree))
             {
                tree[$9] = 1
@@ -278,13 +390,15 @@ sourcetree::graphviz::emit()
                if( ds[i] != t)
                   continue
 
-               if( cflag[i] == "YES" && (cds[i] in tree))
-                  a = sprintf( "<TD PORT=\"p%d\" HREF=\"#%s\">%s</TD>", i, tid[cds[i]], esc( addr[i]))
-               else
-                  a = sprintf( "<TD>%s</TD>", esc( addr[i]))
+               bg = is_embedded( marks[i]) ? embedded_bg( ds[i]) : ""
 
-               printf "<TR><TD>%s</TD>%s<TD>%s</TD><TD>%s</TD><TD>%s</TD></TR>\n", \
-                  esc( uuid[i]), a, esc( ntype[i]), esc( marks[i]), esc( url[i])
+               if( cflag[i] == "YES" && (cds[i] in tree))
+                  a = sprintf( "<TD%s PORT=\"p%d\" HREF=\"#%s\">%s</TD>", bg, i, tid[cds[i]], esc( addr[i]))
+               else
+                  a = sprintf( "<TD%s>%s</TD>", bg, esc( addr[i]))
+
+               printf "<TR><TD%s>%s</TD>%s<TD%s>%s</TD><TD%s>%s</TD><TD%s>%s</TD></TR>\n", \
+                  bg, esc( uuid[i]), a, bg, esc( ntype[i]), bg, esc( marks[i]), bg, esc( url[i]), bg
             }
 
             printf "</TABLE>> ];\n\n"
@@ -316,6 +430,13 @@ sourcetree::graphviz::do_body()
    local nodetypes="$2"
 
    WALK_PARENT="${WALK_PARENT:-.}"
+
+   if [ "${SOURCETREE_GRAPHVIZ_SHOW_EMBEDDED}" != 'YES' ]
+   then
+      WILL_DESCEND_CALLBACK="sourcetree::graphviz::will_descend"
+   else
+      WILL_DESCEND_CALLBACK=""
+   fi
 
    sourcetree::walk::walk_config_uuids "${nodetypes}" \
                                        "" \
@@ -372,6 +493,7 @@ sourcetree::graphviz::main()
    local OPTION_DIRECTION="TD"
    local OPTION_MODE=""
    local OPTION_DEDUPE_MODE="${GRAPHVIZ_DEDUPE_MODE:-nodeline}"
+   local OPTION_EMBEDDED="${GRAPHVIZ_EMBEDDED:-NO}"
    local OPTION_NODETYPES="${GRAPHVIZ_NODETYPES:-ALL}"
    local OPTION_MAX_LEVEL="${GRAPHVIZ_MAX_LEVEL:-}"
 
@@ -404,6 +526,14 @@ sourcetree::graphviz::main()
 
          --flat)
             OPTION_MODE="flat"
+         ;;
+
+         --embedded)
+            OPTION_EMBEDDED="YES"
+         ;;
+
+         --no-embedded)
+            OPTION_EMBEDDED="NO"
          ;;
 
          --no-dedupe)
@@ -471,9 +601,12 @@ sourcetree::graphviz::main()
    OPTION_MAX_WALK_LEVEL="${OPTION_MAX_LEVEL}"
 
    log_setting "GRAPHVIZ_DEDUPE_MODE : ${OPTION_DEDUPE_MODE}"
+   log_setting "GRAPHVIZ_EMBEDDED    : ${OPTION_EMBEDDED}"
    log_setting "GRAPHVIZ_NODETYPES   : ${OPTION_NODETYPES}"
    log_setting "GRAPHVIZ_MAX_LEVEL   : ${OPTION_MAX_LEVEL}"
    log_setting "mode                 : ${mode}"
+
+   SOURCETREE_GRAPHVIZ_SHOW_EMBEDDED="${OPTION_EMBEDDED}"
 
    sourcetree::graphviz::do "${mode}" "${OPTION_NODETYPES}" "${OPTION_DIRECTION}" \
    | sourcetree::graphviz::cat_output "${OPTION_FORMAT}"

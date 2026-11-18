@@ -5,7 +5,8 @@
 * database lookups by address and uuid use an in-memory cache instead of grepping every db file, greatly speeding up sync on large sourcetrees
 * `--no-quick` forces a full sync; `--quick-check` remains as an alias for `--quick`
 * a failed fetch is now retried on the next `--quick` sync instead of being silently skipped
-* `mulle-sourcetree-graph` and graphviz output draw edges to embedded dependencies (no-build,no-share) with a round gray (dot) arrowhead
+* `mulle-sourcetree-graph` and graphviz output draw edges to embedded dependencies (no-build,no-share) with a round gray (dot) arrowhead and inherit their fill color from the embedding repository
+* embedded repositories outside the top level repository are hidden by default; use `--embedded` to show them
 
 
 
