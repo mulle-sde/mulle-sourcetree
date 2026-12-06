@@ -120,6 +120,91 @@ nodetype from url ($evaledurl)"
 
 
 #
+# Returns 0 and sets RVAL to the local project directory, if this node is
+# going to be symlinked from MULLE_FETCH_SEARCH_PATH. Resolving a tag against
+# a remote host (github) is pointless in that case and easily burns through
+# API rate limits. The actual fetch does its own local lookup, this is only a
+# pre-check to avoid the network round trip.
+#
+sourcetree::fetch::r_local_symlink_candidate()
+{
+   log_entry "sourcetree::fetch::r_local_symlink_candidate" "$@"
+
+   local url="$1"
+   local address="$2"
+   local branch="$3"
+   local nodetype="$4"
+   local options="$5"
+
+   RVAL=
+
+   # only bother when mulle-fetch is actually allowed to symlink
+   case "${options}" in
+      *--symlink-returns-4*)
+      ;;
+      *)
+         return 1
+      ;;
+   esac
+
+   # symlinking is unavailable on these platforms
+   case "${MULLE_UNAME}" in
+      'windows'|'mingw'|'msys')
+         return 1
+      ;;
+   esac
+
+   case "${nodetype}" in
+      'git'|'tar'|'zip'|'symlink')
+      ;;
+      *)
+         return 1
+      ;;
+   esac
+
+   [ -z "${MULLE_FETCH_SEARCH_PATH}" ] && return 1
+
+   local cmdoptions
+   local localurl
+   local rc
+
+   r_concat "${cmdoptions}" "--url '${url}'"
+   cmdoptions="${RVAL}"
+   r_concat "${cmdoptions}" "--source '${nodetype}'"
+   cmdoptions="${RVAL}"
+
+   localurl="$( eval_exekutor "'${MULLE_FETCH:-mulle-fetch}'" \
+                                 "${MULLE_TECHNICAL_FLAGS}" \
+                              "search-local" \
+                                 "${cmdoptions}" \
+                                 "${options}" \
+                                 "'${address}'" )"
+   rc=$?
+   [ $rc -eq 127 ] && fail "mulle-fetch not found"
+
+   if [ $rc -ne 0 -o -z "${localurl}" ]
+   then
+      return 1
+   fi
+
+   # an archive match would be fetched, not symlinked
+   if [ ! -d "${localurl}" ]
+   then
+      return 1
+   fi
+
+   if [ -e "${localurl}/.mulle/etc/fetch/no-symlink" ]
+   then
+      return 1
+   fi
+
+   RVAL="${localurl}"
+   log_fluff "Local symlink candidate for \"${address}\" is \"${localurl}\""
+   return 0
+}
+
+
+#
 # resolves the url actually
 #
 sourcetree::fetch::r_resolve_url_with_tag()
@@ -246,11 +331,31 @@ sourcetree::fetch::sync_operation()
    #
    if [ ! -z "${_evaledtag}" ]
    then
+      local local_symlink
+      local local_symlink_path
+
+      local_symlink='NO'
+      local_symlink_path=''
+      if sourcetree::fetch::r_local_symlink_candidate "${_evaledurl}" \
+                                                      "${_address}" \
+                                                      "${_evaledbranch}" \
+                                                      "${_evalednodetype}" \
+                                                      "${options}"
+      then
+         local_symlink='YES'
+         local_symlink_path="${RVAL}"
+      fi
+
       if [ "${MULLE_SOURCETREE_RESOLVE_TAG}" = 'YES' ]
       then
-         if sourcetree::fetch::r_resolve_url_with_tag "${_evaledurl}" \
-                                                      "${_evaledtag}" \
-                                                      "${_evalednodetype}"
+         if [ "${local_symlink}" = 'YES' ]
+         then
+            _log_fluff "Not resolving tag \"${_evaledtag}\" for \
+\"${_address}\", because it will be symlinked from \
+\"${local_symlink_path}\""
+         elif sourcetree::fetch::r_resolve_url_with_tag "${_evaledurl}" \
+                                                        "${_evaledtag}" \
+                                                        "${_evalednodetype}"
          then
             _evaledurl="${RVAL}"
          else

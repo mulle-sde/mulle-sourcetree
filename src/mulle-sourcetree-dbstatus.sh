@@ -140,9 +140,16 @@ sourcetree::dbstatus::main()
          local only_filtered 
          local line 
 
-         # only complain if there are dependencies in configfile
-         # how does mulle-sourcetree know about this though ?
-         grep_cmdline="no-share|no-dependency|no-platform-${MULLE_UNAME}|no-fetch-platform-${MULLE_UNAME}"
+         #
+         # only complain if there are dependencies in configfile that would
+         # actually end up in the stash. A `comment` or `none` node carries
+         # the `no-fs` mark (see sourcetree::commands::add) and never creates
+         # a stash entry, so it must not make us expect one. Without this a
+         # project whose sourcetree only holds a comment (the common "empty
+         # sourcetree clobbers inherited self-referential one" idiom) would
+         # falsely report a missing stash.
+         #
+         grep_cmdline="no-share|no-fs|no-dependency|no-platform-${MULLE_UNAME}|no-fetch-platform-${MULLE_UNAME}"
          dependencies="`sourcetree::cfg::_read "${configfile}" | grep -E -v "${grep_cmdline}" `"
          if [ ! -z "${dependencies}" ]
          then

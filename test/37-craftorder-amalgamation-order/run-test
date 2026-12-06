@@ -1,0 +1,218 @@
+#! /bin/sh
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
+export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+
+# Stub functions for log_walk_* to avoid "command not found" errors
+log_walk_entry() { :; }
+log_walk_debug() { :; }
+
+run_mulle_sourcetree()
+{
+   log_fluff "####################################" >&2
+   log_fluff ${MULLE_SOURCETREE} ${MULLE_SOURCETREE_FLAGS:-} "$@" >&2
+   log_fluff "####################################" >&2
+
+   (
+      set +e
+
+      MULLE_SOURCETREE_LIBEXEC_DIR="`${MULLE_SOURCETREE} libexec-dir`"
+
+      . "${MULLE_SOURCETREE}" ${MULLE_SOURCETREE_FLAGS:-} "$@"
+   )
+}
+
+
+#
+# part is a plain repository
+#
+# owner embeds part as an unbuilt constituent "src/part"
+#
+# dependent declares part, but not owner
+#
+# other declares owner, so owner is only reachable through other
+#
+# This mirrors MulleUIApplication declaring MulleObjCTimeFoundation, which is a
+# constituent of MulleFoundationBase (reachable through MulleFoundation).
+#
+_setup_demo_repo_part()
+{
+   local reporoot="$1"
+
+   exekutor git init --initial-branch=master
+
+   redirect_exekutor VERSION echo "1.0.0"
+   exekutor git add VERSION
+   exekutor git commit -m "part: initial version"
+}
+
+
+_setup_demo_repo_owner()
+{
+   local reporoot="$1"
+
+   exekutor git init --initial-branch=master
+
+   redirect_exekutor VERSION echo "1.0.0"
+   run_mulle_sourcetree add --address "src/part" \
+                            --nodetype git \
+                            --marks "no-build,no-share-shirk,no-singlephase" \
+                            "file://${reporoot}/part"
+   [ -d .mulle ] || fail "failed add part to owner"
+   exekutor git add VERSION .mulle
+   exekutor git commit -m "owner: initial version with embedded part"
+}
+
+
+_setup_demo_repo_dependent()
+{
+   local reporoot="$1"
+
+   exekutor git init --initial-branch=master
+
+   redirect_exekutor VERSION echo "1.0.0"
+   run_mulle_sourcetree add --nodetype git \
+                            --marks "no-singlephase" \
+                            "file://${reporoot}/part"
+   [ -d .mulle ] || fail "failed add part to dependent"
+   exekutor git add VERSION .mulle
+   exekutor git commit -m "dependent: initial version"
+}
+
+
+_setup_demo_repo_other()
+{
+   local reporoot="$1"
+
+   exekutor git init --initial-branch=master
+
+   redirect_exekutor VERSION echo "1.0.0"
+   run_mulle_sourcetree add --nodetype git \
+                            --marks "no-singlephase" \
+                            "file://${reporoot}/owner"
+   [ -d .mulle ] || fail "failed add owner to other"
+   exekutor git add VERSION .mulle
+   exekutor git commit -m "other: initial version"
+}
+
+
+setup_demo_repos()
+{
+   (
+      set -e
+      mkdir_if_missing "$1/part"      && exekutor cd "$1/part"      && _setup_demo_repo_part "$1"
+      mkdir_if_missing "$1/owner"     && exekutor cd "$1/owner"     && _setup_demo_repo_owner "$1"
+      mkdir_if_missing "$1/dependent" && exekutor cd "$1/dependent" && _setup_demo_repo_dependent "$1"
+      mkdir_if_missing "$1/other"     && exekutor cd "$1/other"     && _setup_demo_repo_other "$1"
+      set +e
+   ) || exit 1
+}
+
+
+main()
+{
+   MULLE_SOURCETREE_FLAGS="$@"
+
+   _options_mini_main "$@" && set -x
+
+   local directory
+
+   r_make_tmp_directory || exit 1
+   directory="${RVAL}"
+
+   local project
+   local repos
+
+   project="${directory}/project"
+   repos="${directory}/repositories"
+
+   setup_demo_repos "${repos}"
+
+   mkdir_if_missing "${project}"
+   cd "${project}"
+
+   # dependent is declared first, so the standalone "part" node is emitted
+   # before "other" (and therefore before "owner") is reached
+   if ! run_mulle_sourcetree add --nodetype git "file://${repos}/dependent"
+   then
+      fail "add dependent failed unexpectedly"
+   fi
+
+   if ! run_mulle_sourcetree add --nodetype git "file://${repos}/other"
+   then
+      fail "add other failed unexpectedly"
+   fi
+
+   if ! run_mulle_sourcetree --recurse update
+   then
+      fail "update failed unexpectedly"
+   fi
+
+   local expected="other/owner
+dependent
+other"
+
+   local result
+   local names
+
+   result="`run_mulle_sourcetree craftorder --output-relative --no-print-env`"
+
+   # strip the marks, only the order of the nodes is of interest here
+   names="`printf '%s\n' "${result}" | sed -e 's/;.*//'`"
+   if [ "${expected}" != "${names}" ]
+   then
+      fail "missed expectation in \"${project}\"
+(wanted owner in front of dependent):
+---
+${expected}
+---
+got
+---
+${names}
+---
+declarations:
+`run_mulle_sourcetree list -m -r`"
+   fi
+
+   log_info "----- #1 PASSED -----"
+
+   #
+   # The declared node must not be built alongside the amalgamation, only the
+   # amalgamation itself is crafted.
+   #
+   case "${names}" in
+      *part*)
+         fail "the shadowed constituent \"part\" should not be crafted"
+      ;;
+   esac
+
+   log_info "----- #2 PASSED -----"
+
+   log_info "----- ALL PASSED -----"
+   cd /
+   rmdir_safer "${directory}"
+}
+
+
+init()
+{
+   MULLE_SOURCETREE="${MULLE_SOURCETREE:-${PWD}/../../mulle-sourcetree}"
+   MULLE_SOURCETREE_LIBEXEC_DIR="`${MULLE_SOURCETREE} library-path`" || exit 1
+
+   . "${MULLE_SOURCETREE_LIBEXEC_DIR}/mulle-sourcetree-node.sh"     || exit 1
+   . "${MULLE_SOURCETREE_LIBEXEC_DIR}/mulle-sourcetree-nodeline.sh" || exit 1
+   . "${MULLE_SOURCETREE_LIBEXEC_DIR}/mulle-sourcetree-db.sh"       || exit 1
+   . "${MULLE_SOURCETREE_LIBEXEC_DIR}/mulle-sourcetree-callback.sh" || exit 1
+   . "${MULLE_SOURCETREE_LIBEXEC_DIR}/mulle-sourcetree-sync.sh"     || exit 1
+}
+
+
+init "$@"
+main "$@"

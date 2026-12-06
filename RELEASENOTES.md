@@ -1,5 +1,7 @@
 ## 1.9.0
 
+* `sync` no longer resolves tags (e.g. `latest-0.25`) against the remote host when the node will be symlinked from `MULLE_FETCH_SEARCH_PATH`, avoiding needless GitHub API calls and rate limits
+* `dbstatus` no longer falsely reports a missing stash for a sourcetree that only holds a comment (`no-fs`) node, which made `mulle-sde craft` abort with an internal error right after a sync
 * improved sync speed by reducing the number of forks done
 * `sync --quick` skips the whole sync when config files, environment and destinations are unchanged since the last successful sync
 * database lookups by address and uuid use an in-memory cache instead of grepping every db file, greatly speeding up sync on large sourcetrees

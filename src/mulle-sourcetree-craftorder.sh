@@ -220,9 +220,282 @@ sourcetree::craftorder::r_augment_marks()
 
 
 #
+# Given the filename of a shadowed constituent, return
+# "name<TAB>owner-filename" in RVAL. Returns 1 if the constituent does not
+# belong to a node of the craftorder.
+#
+# A constituent of an amalgamation is addressed inside of its owner, e.g.
+#
+#    ${MULLE_SOURCETREE_STASH_DIR}/MulleFoundationBase/src/MulleObjCTimeFoundation
+#
+# or (when the craftorder is printed relative)
+#
+#    other/owner/src/part
+#
+# The owner is the longest prefix of the filename that is itself a node of
+# the craftorder. That works for stash paths, absolute paths and relative
+# addresses alike.
+#
+sourcetree::craftorder::r_amalgamation_owner()
+{
+   local filename="$1"
+   local lines="$2"
+
+   local candidate
+   local line
+   local owner
+
+   local tab=$'\t'
+
+   owner=""
+
+   while IFS= read -r line
+   do
+      [ -z "${line}" ] && continue
+
+      candidate="${line%;*}"
+
+      if [ "${candidate}" = "${filename}" ]
+      then
+         continue
+      fi
+
+      case "${filename}" in
+         "${candidate}/"*)
+            if [ ${#candidate} -gt ${#owner} ]
+            then
+               owner="${candidate}"
+            fi
+         ;;
+      esac
+   done <<< "${lines}"
+
+   [ -z "${owner}" ] && return 1
+
+   r_basename "${filename}"
+
+   RVAL="${RVAL}${tab}${owner}"
+   return 0
+}
+
+
+#
+# RVAL: the complete craftorder line for the given filename, or empty
+#
+sourcetree::craftorder::r_line_for_filename()
+{
+   local lines="$1"
+   local filename="$2"
+
+   local line
+
+   RVAL=""
+
+   while IFS= read -r line
+   do
+      [ -z "${line}" ] && continue
+      if [ "${line%;*}" = "${filename}" ]
+      then
+         RVAL="${line}"
+         return 0
+      fi
+   done <<< "${lines}"
+
+   return 1
+}
+
+
+#
+# Add "key<TAB>value" to a newline separated map. An existing entry with the
+# same key is replaced.
+#
+sourcetree::craftorder::_shadow_map_set()
+{
+   local map="$1"
+   local key="$2"
+   local value="$3"
+
+   local entry
+   local result
+
+   local tab=$'\t'
+   local delim=""
+
+   result=""
+
+   while IFS= read -r entry
+   do
+      [ -z "${entry}" ] && continue
+      case "${entry}" in
+         "${key}${tab}"*)
+            .continue
+         ;;
+      esac
+
+      result="${result}${delim}${entry}"
+      delim=$'\n'
+   done <<< "${map}"
+
+   if [ -z "${result}" ]
+   then
+      RVAL="${key}${tab}${value}"
+   else
+      RVAL="${result}"$'\n'"${key}${tab}${value}"
+   fi
+}
+
+
+#
+# RVAL: the value stored for key, returns 1 if there is none
+#
+sourcetree::craftorder::_shadow_map_get()
+{
+   local map="$1"
+   local key="$2"
+
+   local entry
+
+   local tab=$'\t'
+
+   RVAL=""
+
+   while IFS= read -r entry
+   do
+      [ -z "${entry}" ] && continue
+      case "${entry}" in
+         "${key}${tab}"*)
+            RVAL="${entry#"${key}${tab}"}"
+            return 0
+         ;;
+      esac
+   done <<< "${map}"
+
+   return 1
+}
+
+
+#
+# Can the given line be moved in front of a dependent node without breaking
+# the build order of its own dependencies?
+#
+# An in-order walk emits the dependencies of a node before the node. So a node
+# that is moved forward must have all of its (buildable) dependencies emitted
+# already. If that is not the case, the node is rather left where it is, or
+# the dependent keeps its declared node (see r_remove_amalgamated).
+#
+# This reads the sourcetree config of the node, which is what the walk used
+# as well. Conditional marks are ignored, which makes the check conservative.
+#
+sourcetree::craftorder::r_dependencies_are_met()
+{
+   local ownerline="$1"
+   local emitted="$2"
+
+   local configfile
+   local directory
+   local line
+   local marks
+   local name
+   local nodetype
+   local ownername
+   local rest
+
+   RVAL='YES'
+
+   directory="${ownerline%;*}"
+
+   r_expanded_string "${directory}"
+   directory="${RVAL}"
+
+   case "${directory}" in
+      /*)
+      ;;
+
+      *)
+         directory="${MULLE_VIRTUAL_ROOT}/${directory}"
+      ;;
+   esac
+
+   if [ -f "${directory}/.mulle/etc/sourcetree/config" ]
+   then
+      configfile="${directory}/.mulle/etc/sourcetree/config"
+   elif [ -f "${directory}/.mulle/share/sourcetree/config" ]
+   then
+      configfile="${directory}/.mulle/share/sourcetree/config"
+   else
+      # no config, so no dependencies to violate
+      return 0
+   fi
+
+   r_basename "${directory}"
+   ownername="${RVAL}"
+
+   while IFS= read -r line || [ ! -z "${line}" ]
+   do
+      case "${line}" in
+         ''|'#'*)
+            continue
+         ;;
+      esac
+
+      name="${line%%;*}"
+
+      rest="${line#*;}"
+      nodetype="${rest%%;*}"
+      rest="${rest#*;}"
+      marks="${rest%%;*}"
+
+      # comments and errors are not nodes
+      case "${nodetype}" in
+         'comment'|'error')
+            continue
+         ;;
+      esac
+
+      # only nodes that are actually built can violate the order
+      if sourcetree::marks::disable "${marks}" "build"
+      then
+         continue
+      fi
+
+      # constituents are provided by an amalgamation, which is handled by
+      # the caller
+      if sourcetree::marks::disable "${marks}" "share-shirk"
+      then
+         continue
+      fi
+
+      r_basename "${name}"
+      name="${RVAL}"
+
+      if [ "${name}" = "${ownername}" ]
+      then
+         continue
+      fi
+
+      if ! find_line "${emitted}" "${name}"
+      then
+         log_fluff "Dependency \"${name}\" of amalgamation \"${ownername}\" is not built yet"
+         RVAL='NO'
+         return 0
+      fi
+   done < "${configfile}"
+
+   return 0
+}
+
+
+#
 # MEMO: this is only useful if we get the constituents of mulle-core though
 #       they are not really "built" (so need MATCHES build OR MATCHES no-share-shirk)
-# 
+#
+# Removing the shadowed constituents is correct, but it also removes the build
+# order edge from a dependent of a constituent to the amalgamation that
+# provides it. So if the dependent is emitted before the amalgamation, the
+# amalgamation is moved in front of the dependent (if that does not break the
+# order of its own dependencies). Otherwise the declared node is kept, which
+# is slower but keeps the order correct.
+#
 sourcetree::craftorder::r_remove_amalgamated()
 {
    log_entry "sourcetree::craftorder::r_remove_amalgamated" "$@"
@@ -232,7 +505,13 @@ sourcetree::craftorder::r_remove_amalgamated()
    local line
    local filename
    local marks
+   local name
+   local ownerline
+   local ownername
+   local paths
    local shadows
+
+   local tab=$'\t'
 
    #
    # collect shadows (used to collect shadows and filter in one loop,
@@ -247,49 +526,120 @@ sourcetree::craftorder::r_remove_amalgamated()
       if sourcetree::marks::disable "${marks}" "share-shirk"
       then
          filename="${line%;*}"
-         r_basename "${filename##*\}}"  # remove ${MULLE_SOURCETREE_STASH_DIR} prefix, get name
-         name="${RVAL}"
 
          # don't add it to results, also make sure that "proper" repo which
          # would exist in ${MULLE_SOURCETREE_STASH_DIR}, if it wasn't shadowed
          # by the amalgamation, isn't returned
          log_debug "${filename} is an amalgamation"
 
-         r_add_line "${shadows}" "${name}"
-         shadows="${RVAL}"
+         if sourcetree::craftorder::r_amalgamation_owner "${filename}" "${lines}"
+         then
+            name="${RVAL%%"${tab}"*}"
+            paths="${RVAL#*"${tab}"}"
+
+            if sourcetree::craftorder::r_line_for_filename "${lines}" "${paths}"
+            then
+               sourcetree::craftorder::_shadow_map_set "${shadows}" \
+                                                       "${name}" \
+                                                       "${RVAL}"
+               shadows="${RVAL}"
+            fi
+         fi
       fi
    .done
 
    local result
+   local emitted
+   local hoisted
+   local LOOP_GUARD
 
    .foreachline line in ${lines}
    .do
       filename="${line%;*}"
       marks="${line##*;}"
-      r_basename "${filename##*\}}"  # remove ${MULLE_SOURCETREE_STASH_DIR} prefix, get name
+      r_basename "${filename}"
       name="${RVAL}"
 
       log_debug "filename : ${filename}"
       log_debug "marks    : ${marks}"
       log_debug "name     : ${name}"
 
-      if sourcetree::marks::enable "${marks}" "share-shirk"
+      # unbuilt constituents are provided by their amalgamation, they are
+      # never built on their own
+      if sourcetree::marks::disable "${marks}" "share-shirk"
       then
-         if find_line "${shadows}" "${name}"
+         log_debug "${filename} is an amalgamation"
+         .continue
+      fi
+
+      if sourcetree::craftorder::_shadow_map_get "${shadows}" "${name}"
+      then
+         #
+         # This node is a constituent of an amalgamation. The dependent must
+         # be built after the amalgamation, so make sure the amalgamation is
+         # in front of it.
+         #
+         ownerline="${RVAL}"
+         LOOP_GUARD=0
+
+         while [ ${LOOP_GUARD} -lt 10 ]
+         do
+            LOOP_GUARD=$((LOOP_GUARD + 1))
+
+            r_basename "${ownerline%;*}"
+            ownername="${RVAL}"
+
+            if ! sourcetree::craftorder::_shadow_map_get "${shadows}" "${ownername}"
+            then
+               .break
+            fi
+
+            # an amalgamation can itself be a constituent of a larger one
+            ownerline="${RVAL}"
+         done
+
+         if find_line "${emitted}" "${ownername}"
          then
-            log_debug "${filename} was shadowed by an amalgamation"
+            log_debug "${line%%;*} was shadowed by amalgamation ${ownername}"
             .continue
          fi
-      else
-         if find_line "${shadows}" "${name}"
+
+         if sourcetree::craftorder::r_dependencies_are_met "${ownerline}" "${emitted}"
          then
-            log_debug "${filename} is a shadowing amalgamation"
-            .continue
+            log_debug "Moved amalgamation ${ownername} in front of ${line%%;*}"
+
+            r_add_line "${result}" "${ownerline}"
+            result="${RVAL}"
+            r_add_line "${emitted}" "${ownername}"
+            emitted="${RVAL}"
+            r_add_line "${hoisted}" "${ownername}"
+            hoisted="${RVAL}"
+         else
+            #
+            # The amalgamation depends on nodes that are built later, so it
+            # can't move forward. Keep the declared node instead: its library
+            # is a valid stand-in and the build order stays correct.
+            #
+            log_debug "Kept ${line%%;*} as amalgamation ${ownername} can not move forward"
+
+            r_add_line "${result}" "${line}"
+            result="${RVAL}"
+            r_add_line "${emitted}" "${name}"
+            emitted="${RVAL}"
          fi
+         .continue
+      fi
+
+      if find_line "${hoisted}" "${name}"
+      then
+         log_debug "${filename} was already moved in front of a dependent"
+         .continue
       fi
 
       r_add_line "${result}" "${line}"
       result="${RVAL}"
+      r_add_line "${emitted}" "${name}"
+      emitted="${RVAL}"
    .done
 
    RVAL="${result}"

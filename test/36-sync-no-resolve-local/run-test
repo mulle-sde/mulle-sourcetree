@@ -1,0 +1,132 @@
+#! /usr/bin/env bash
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
+export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+
+# Stub functions for log_walk_* to avoid "command not found" errors
+log_walk_entry() { :; }
+log_walk_debug() { :; }
+
+run_mulle_sourcetree()
+{
+   log_fluff "####################################" >&2
+   log_fluff ${MULLE_SOURCETREE} ${MULLE_SOURCETREE_FLAGS:-} "$@"
+   log_fluff "####################################" >&2
+
+   (
+      set +e
+
+      MULLE_SOURCETREE_LIBEXEC_DIR="`${MULLE_SOURCETREE} libexec-dir`"
+
+      . "${MULLE_SOURCETREE}" ${MULLE_SOURCETREE_FLAGS:-} "$@"
+   )
+}
+
+
+#
+# A local project in MULLE_FETCH_SEARCH_PATH will be symlinked. Resolving
+# the ("latest-*") tag against the remote host before the local lookup would
+# needlessly hit the host API (and its rate limit).
+#
+main()
+{
+   MULLE_SOURCETREE_FLAGS="$@"
+
+   _options_mini_main "$@" && set -x
+
+   local directory
+
+   r_make_tmp_directory || exit 1
+   directory="${RVAL}"
+
+   log_verbose "------- SETUP-------"
+
+   mkdir_if_missing "${directory}/bin"
+   mkdir_if_missing "${directory}/repositories/bar"
+   mkdir_if_missing "${directory}/project"
+
+   #
+   # Fake mulle-domain: nameguess is needed by the local search, any
+   # resolve call is a failure of this test.
+   #
+   redirect_exekutor "${directory}/bin/mulle-domain" cat <<'EOF'
+#!/usr/bin/env bash
+for arg in "$@"
+do
+   case "${arg}" in
+      resolve)
+         printf '%s\n' "$*" >> "${MULLE_DOMAIN_MARKER}"
+         exit 1
+      ;;
+
+      nameguess)
+         printf '%s\n' "bar"
+         exit 0
+      ;;
+
+      typeguess)
+         printf '%s\n' "tar"
+         exit 0
+      ;;
+   esac
+done
+exit 0
+EOF
+   chmod +x "${directory}/bin/mulle-domain"
+
+   (
+      cd "${directory}/project" &&
+      run_mulle_sourcetree -N add --nodetype tar \
+                         --url 'https://github.com/example/bar/archive/${MULLE_TAG}.tar.gz' \
+                         --tag 'latest-1.0' \
+                         'bar'
+   ) || fail "could not add bar"
+
+   log_verbose "------- START-------"
+
+   (
+      cd "${directory}/project" || exit 1
+
+      PATH="${directory}/bin:${PATH}"
+      export PATH
+
+      MULLE_DOMAIN_MARKER="${directory}/resolve.called"
+      export MULLE_DOMAIN_MARKER
+
+      MULLE_FETCH_SEARCH_PATH="${directory}/repositories"
+      export MULLE_FETCH_SEARCH_PATH
+
+      MULLE_SOURCETREE_RESOLVE_TAG='YES'
+      export MULLE_SOURCETREE_RESOLVE_TAG
+
+      run_mulle_sourcetree -N --share sync --symlinks || exit 1
+
+      if [ -f "${MULLE_DOMAIN_MARKER}" ]
+      then
+         fail "tag was resolved even though a local project was symlinked:
+`cat "${MULLE_DOMAIN_MARKER}"`"
+      fi
+
+      if ! find . -maxdepth 3 -type l -name 'bar' | grep -q .
+      then
+         fail "bar was not symlinked"
+      fi
+   ) || fail "sync with local project"
+
+   log_verbose "----- ALL PASSED -----"
+
+   cd "/"
+   rmdir_safer "${directory}"
+}
+
+
+MULLE_SOURCETREE="${MULLE_SOURCETREE:-${PWD}/../../mulle-sourcetree}"
+
+main "$@"

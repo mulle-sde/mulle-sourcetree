@@ -1,0 +1,122 @@
+#! /bin/sh
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
+export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+
+# Stub functions for log_walk_* to avoid "command not found" errors
+log_walk_entry() { :; }
+log_walk_debug() { :; }
+
+run_mulle_sourcetree()
+{
+   log_fluff "####################################" >&2
+   log_fluff ${MULLE_SOURCETREE} ${MULLE_SOURCETREE_FLAGS:-} "$@" >&2
+   log_fluff "####################################" >&2
+
+   (
+      set +e
+      
+      MULLE_SOURCETREE_LIBEXEC_DIR="`${MULLE_SOURCETREE} libexec-dir`"
+
+      . "${MULLE_SOURCETREE}" ${MULLE_SOURCETREE_FLAGS:-} "$@"
+   )
+}
+
+
+#
+# A sourcetree that only holds a comment node (the common "empty sourcetree
+# clobbers inherited self-referential one" idiom) never populates the stash,
+# because comment (and none) nodes carry the no-fs mark. dbstatus must
+# therefore not expect a stash directory for such a sourcetree, even when one
+# is missing. It used to falsely report "No stash found ... but expected one",
+# which made `mulle-sde craft` abort with an internal error right after a sync.
+#
+run_test()
+{
+   local stash="$1"
+
+   if ! run_mulle_sourcetree -s add --nodetype comment \
+            "Empty sourcetree clobbers inherited self-referential one"
+   then
+      fail "add of the comment node failed unexpectedly"
+   fi
+
+   MULLE_SOURCETREE_STASH_DIR="${stash}"
+   export MULLE_SOURCETREE_STASH_DIR
+
+   if ! run_mulle_sourcetree -s --share sync
+   then
+      fail "sync failed unexpectedly"
+   fi
+
+   # a comment-only sourcetree does not create a stash
+   if [ -e "${stash}" ]
+   then
+      rmdir_safer "${stash}"
+   fi
+
+   local rc
+
+   run_mulle_sourcetree -s --share dbstatus
+   rc=$?
+   if [ ${rc} -ne 0 ]
+   then
+      fail "dbstatus returned ${rc}, expected 0 for a comment-only sourcetree"
+   fi
+
+   MULLE_SOURCETREE_STASH_DIR=
+   export MULLE_SOURCETREE_STASH_DIR
+}
+
+
+main()
+{
+   MULLE_SOURCETREE_FLAGS="$@"
+
+   _options_mini_main "$@" && set -x
+
+   local directory
+
+   r_make_tmp_directory || exit 1
+   directory="${RVAL}"
+
+   local project
+   local stash
+
+   project="${directory}/project"
+   stash="${directory}/stash"
+
+   (
+      mkdir_if_missing "${project}" &&
+      cd "${project}" &&
+      run_test "${stash}"
+   ) || exit 1
+
+   log_info "----- ALL PASSED -----"
+   cd ..
+   rmdir_safer "${directory}"
+}
+
+
+init()
+{
+   MULLE_SOURCETREE="${MULLE_SOURCETREE:-${PWD}/../../mulle-sourcetree}"
+   MULLE_SOURCETREE_LIBEXEC_DIR="`${MULLE_SOURCETREE} library-path`" || exit 1
+
+   . "${MULLE_SOURCETREE_LIBEXEC_DIR}/mulle-sourcetree-node.sh"     || exit 1
+   . "${MULLE_SOURCETREE_LIBEXEC_DIR}/mulle-sourcetree-nodeline.sh" || exit 1
+   . "${MULLE_SOURCETREE_LIBEXEC_DIR}/mulle-sourcetree-db.sh"       || exit 1
+   . "${MULLE_SOURCETREE_LIBEXEC_DIR}/mulle-sourcetree-callback.sh" || exit 1
+   . "${MULLE_SOURCETREE_LIBEXEC_DIR}/mulle-sourcetree-sync.sh"     || exit 1
+}
+
+
+init "$@"
+main "$@"
