@@ -907,7 +907,16 @@ _mulle_sourcetree_eval_add_complete()
 }
 
 _mulle_sourcetree_fix_complete()       { __mulle_sourcetree_complete_words "-h --help"; }
-_mulle_sourcetree_reuuid_complete()    { __mulle_sourcetree_complete_words "-h --help"; }
+_mulle_sourcetree_reuuid_complete()
+{
+    if [[ "${cur}" == -* ]]
+    then
+        __mulle_sourcetree_complete_words "-h --help --if-present --if-exists --error-if-missing --fuzzy --no-fuzzy --regex --no-regex"
+        return 0
+    fi
+    __mulle_sourcetree_complete_addresses
+    return 0
+}
 _mulle_sourcetree_rewrite_complete()   { __mulle_sourcetree_complete_words "-h --help"; }
 _mulle_sourcetree_wrap_complete()      { __mulle_sourcetree_complete_words "-h --help"; }
 

@@ -38,18 +38,31 @@ sourcetree::reuuid::usage()
 
     cat <<EOF >&2
 Usage:
-   ${MULLE_USAGE_NAME} reuuid [options]
+   ${MULLE_USAGE_NAME} reuuid [options] [<node> ...]
 
    Populate configuration with fresh UUIDs. This is necessary if you copy a
    project. And intend to use it together with the old project.
    You should \`reset\` the database afterwards.
 
-   This will lose all '#' comments.
+   Without arguments all nodes of the current sourcetree get a fresh UUID.
+   With arguments only the given nodes are changed. Nodes are specified by
+   address or UUID, just like with \`remove\`.
+
+   A UUID identifies exactly one nodeline and must be unique in the universe.
+   If \`mulle-sde dependency doctor\` reports a duplicate UUID, \`reuuid\` the
+   offending node in the sourcetree that the report names.
+
+   Changing all nodes will lose all '#' comments. Changing single nodes keeps
+   them.
+
+Options:
+   --if-present          : don't fail if a node does not exist
+   --no-fuzzy            : require the node argument to be exact
+   --regex               : interpret the node argument as a regular expression
 
 EOF
   exit 1
 }
-
 
 
 sourcetree::reuuid::do()
@@ -93,38 +106,66 @@ sourcetree::reuuid::do()
 }
 
 
-sourcetree::reuuid::main()
+#
+# Change the UUID of a single node. Unlike reuuid::do this keeps the position
+# of the nodeline and all '#' comments in the config file.
+#
+sourcetree::reuuid::do_node()
 {
-   log_entry "sourcetree::reuuid::main" "$@"
+   log_entry "sourcetree::reuuid::do_node" "$@"
 
-   local OPTION_REMOVE_GRAVEYARD='DEFAULT'
+   local input="$1"
+   local if_exists="$2"
 
-   while [ $# -ne 0 ]
-   do
-      case "$1" in
-         -h*|--help|help)
-            sourcetree::reuuid::usage
-         ;;
+   local oldnodeline
+   local newnodeline
 
-         -*)
-            log_error "${MULLE_EXECUTABLE_FAIL_PREFIX}: Unknown reuuid option $1"
-            sourcetree::reuuid::usage
-         ;;
+   if ! sourcetree::commands::r_get_nodeline_by_input "${input}" 'YES'
+   then
+      if [ "${if_exists}" = 'YES' ]
+      then
+         log_verbose "No node found for \"${input}\", ignoring"
+         return 0
+      fi
+      log_error "No node found for \"${input}\""
+      return 2
+   fi
+   oldnodeline="${RVAL}"
 
-         *)
-            break
-         ;;
-      esac
+   local _branch
+   local _address
+   local _fetchoptions
+   local _nodetype
+   local _marks
+   local _raw_userinfo
+   local _tag
+   local _url
+   local _uuid
+   local _userinfo
 
-      shift
-   done
+   sourcetree::nodeline::parse "${oldnodeline}"  # memo: :_marks used raw
 
-   [ "$#" -eq 0 ] || sourcetree::reuuid::usage
+   local olduuid
+   local newuuid
 
-   log_info "Create new UUIDs for sourcetree"
-   sourcetree::reuuid::do "/" || exit 1
+   olduuid="${_uuid}"
 
-   log_info "${C_VERBOSE}Don't forget to \`reset\` affected databases."$'\n'"${C_RESET_BOLD}   mulle-sde clean all"
+   sourcetree::node::r_uuidgen
+   _uuid="${RVAL}"
+   newuuid="${_uuid}"
+
+   if [ "${olduuid}" = "${newuuid}" ]
+   then
+      log_info "UUID of \"${_address}\" did not change"
+      return 0
+   fi
+
+   sourcetree::node::_r_to_nodeline
+   newnodeline="${RVAL}"
+
+   sourcetree::commands::change_nodeline_uuid "${oldnodeline}" \
+                                              "${newnodeline}" \
+                                              "${newuuid}"
 }
 
 
@@ -132,13 +173,39 @@ sourcetree::reuuid::main()
 {
    log_entry "sourcetree::reuuid::main" "$@"
 
-   local OPTION_REMOVE_GRAVEYARD='DEFAULT'
+   local OPTION_IF_EXISTS='NO'
+   local OPTION_FUZZY='YES'
+   local OPTION_REGEX='NO'
 
    while [ $# -ne 0 ]
    do
       case "$1" in
          -h*|--help|help)
             sourcetree::reuuid::usage
+         ;;
+
+         --if-present|--if-exists)
+            OPTION_IF_EXISTS='YES'
+         ;;
+
+         --error-if-missing)
+            OPTION_IF_EXISTS='NO'
+         ;;
+
+         --fuzzy)
+            OPTION_FUZZY='YES'
+         ;;
+
+         --no-fuzzy)
+            OPTION_FUZZY='NO'
+         ;;
+
+         --regex)
+            OPTION_REGEX='YES'
+         ;;
+
+         --no-regex)
+            OPTION_REGEX='NO'
          ;;
 
          -*)
@@ -154,12 +221,28 @@ sourcetree::reuuid::main()
       shift
    done
 
-   [ "$#" -eq 0 ] || sourcetree::reuuid::usage
+   if [ "$#" -eq 0 ]
+   then
+      log_info "Create new UUIDs for sourcetree ${C_RESET_BOLD}${SOURCETREE_CONFIG_NAME%%:*}"
+      sourcetree::reuuid::do "${SOURCETREE_START}" || exit 1
+   else
+      local input
+      local rc
 
-   log_info "Create new UUIDs for sourcetree ${C_RESET_BOLD}${SOURCETREE_CONFIG_NAME%%:*}"
-   sourcetree::reuuid::do "/" || exit 1
+      rc=0
+      while [ $# -ne 0 ]
+      do
+         input="$1"
+         shift
 
-   log_info "${C_VERBOSE}Don't forget to \`reset\` affected databases"
+         log_info "Create new UUID for \"${input}\""
+         sourcetree::reuuid::do_node "${input}" "${OPTION_IF_EXISTS}" || rc=$?
+      done
+
+      [ "${rc}" -eq 0 ] || exit 1
+   fi
+
+   log_info "${C_VERBOSE}Don't forget to \`reset\` affected databases."$'\n'"${C_RESET_BOLD}   mulle-sde clean all"
 }
 
 
@@ -167,6 +250,7 @@ sourcetree::reuuid::initialize()
 {
    log_entry "sourcetree::reuuid::initialize"
 
+   include "sourcetree::commands"
    include "sourcetree::db"
    include "sourcetree::node"
    include "sourcetree::nodeline"
@@ -176,4 +260,3 @@ sourcetree::reuuid::initialize()
 sourcetree::reuuid::initialize
 
 :
-

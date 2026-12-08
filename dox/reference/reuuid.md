@@ -2,7 +2,7 @@
 
 ## SYNOPSIS
 
-mulle-sourcetree **reuuid** [options]
+mulle-sourcetree **reuuid** [options] [<node> ...]
 
 ## DESCRIPTION
 
@@ -10,13 +10,40 @@ Generate new universally unique identifiers (UUIDs) for all nodes in the sourcet
 
 UUIDs are used internally by sourcetree to track nodes uniquely. When you copy a project, both the original and copy will have identical UUIDs, which can cause database corruption and synchronization issues. The reuuid command resolves this by assigning fresh UUIDs to all nodes.
 
-**Important:** This command removes all '#' comments from configuration files and requires a database reset afterward.
+Without arguments all nodes are re-uuided. With arguments only the named nodes are changed. Nodes are addressed by address or UUID, just like with `mulle-sourcetree remove`. Changing a single node keeps the position of the nodeline in the file, so the build order is unaffected.
+
+**Important:** Regenerating all UUIDs removes all '#' comments from configuration files and requires a database reset afterward. Changing single nodes leaves comments untouched.
 
 ## OPTIONS
 
-This command currently has no options.
+### --if-present
+
+Do not fail when one of the given nodes does not exist. Without it an unknown
+node is an error, so a typo is not silently ignored.
+
+### --no-fuzzy
+
+Require the node argument to match exactly. By default the same fuzzy
+matching as `remove` and `set` is used: an exact match is preferred, so this
+only matters for ambiguous or misspelled names.
+
+### --regex
+
+Interpret the node argument as a regular expression.
 
 ## EXAMPLES
+
+### Fix a single duplicated UUID
+```bash
+# The doctor names the sourcetrees and nodelines involved
+mulle-sde dependency doctor
+
+# Go to the sourcetree the report names and change just that node
+mulle-sourcetree reuuid math
+
+# Or address the node by its UUID
+mulle-sourcetree reuuid 6DBDF29B-2C7A-4DBA-A20D-694887076058
+```
 
 ### Basic UUID Regeneration
 ```bash
@@ -266,7 +293,8 @@ mulle-sourcetree reset   # Clean state
 - **Data Preservation**: All node data except UUIDs and comments preserved
 - **Idempotent Operation**: Safe to run multiple times
 - **Local Scope**: Only affects current sourcetree configuration
-- **No Options**: Command has no configurable options
+- **Fixed Nodes**: With node arguments only those nodes get a new UUID, and the
+  config file keeps its comments and node order
 - **Atomic Operation**: Either succeeds completely or fails without changes
 
 ## SEE ALSO

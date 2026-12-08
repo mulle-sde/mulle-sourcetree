@@ -1,5 +1,6 @@
 ## 1.9.0
 
+* `reuuid` accepts node arguments (address or UUID, like `remove`) and changes only those nodes, keeping the config's '#' comments and node order; without arguments it still regenerates all UUIDs. This lets `mulle-sde dependency doctor` point at a duplicate UUID and the user fix just that node
 * `sync` no longer resolves tags (e.g. `latest-0.25`) against the remote host when the node will be symlinked from `MULLE_FETCH_SEARCH_PATH`, avoiding needless GitHub API calls and rate limits
 * `dbstatus` no longer falsely reports a missing stash for a sourcetree that only holds a comment (`no-fs`) node, which made `mulle-sde craft` abort with an internal error right after a sync
 * improved sync speed by reducing the number of forks done

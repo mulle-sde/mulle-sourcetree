@@ -1,0 +1,196 @@
+#! /usr/bin/env bash
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
+export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+
+run_mulle_sourcetree()
+{
+   log_fluff "${C_MAGENTA}${C_BOLD}####################################"
+   log_fluff "${C_MAGENTA}${C_BOLD}${MULLE_SOURCETREE} ${MULLE_SOURCETREE_FLAGS:-} $*"
+   log_fluff "${C_MAGENTA}${C_BOLD}####################################"
+
+   exekutor ${MULLE_SOURCETREE} ${MULLE_SOURCETREE_FLAGS:-} "$@"
+}
+
+
+configfile()
+{
+   printf "%s" ".mulle/etc/sourcetree/config"
+}
+
+
+uuid_of()
+{
+   awk -F';' -v address="$1" '$1 == address { print $4 }' "`configfile`"
+}
+
+
+test_run()
+{
+   local uuid_a
+   local uuid_b
+   local uuid_c
+   local new_uuid
+
+   if ! run_mulle_sourcetree -N add --marks "no-delete,no-update,no-share" "a" ||
+      ! run_mulle_sourcetree -N add --marks "no-delete,no-update,no-share" "b" ||
+      ! run_mulle_sourcetree -N add --marks "no-delete,no-update,no-share" "c"
+   then
+      fail "could not prepare the sourcetree"
+   fi
+
+   uuid_a="`uuid_of a`"
+   uuid_b="`uuid_of b`"
+   uuid_c="`uuid_of c`"
+
+   if [ -z "${uuid_a}" -o -z "${uuid_b}" -o -z "${uuid_c}" ]
+   then
+      fail "could not read the uuids from the config"
+   fi
+
+   #
+   # a '#' comment must survive a single node change
+   #
+   echo "# keep me" >> "`configfile`"
+
+   #
+   # 1: change a single node by address
+   #
+   if ! run_mulle_sourcetree -N reuuid b
+   then
+      fail "#1.1 reuuid of \"b\" failed"
+   fi
+
+   new_uuid="`uuid_of b`"
+   if [ "${new_uuid}" = "${uuid_b}" ]
+   then
+      fail "#1.2 uuid of \"b\" did not change"
+   fi
+   if [ "`uuid_of a`" != "${uuid_a}" -o "`uuid_of c`" != "${uuid_c}" ]
+   then
+      fail "#1.3 reuuid of a single node changed other nodes"
+   fi
+   if ! grep -q "^# keep me$" "`configfile`"
+   then
+      fail "#1.4 reuuid of a single node lost a '#' comment"
+   fi
+
+   uuid_b="${new_uuid}"
+
+   log_verbose "----- #1 PASSED -----"
+
+   #
+   # 2: change a single node by uuid
+   #
+   if ! run_mulle_sourcetree -N reuuid "${uuid_c}"
+   then
+      fail "#2.1 reuuid by uuid failed"
+   fi
+
+   new_uuid="`uuid_of c`"
+   if [ "${new_uuid}" = "${uuid_c}" ]
+   then
+      fail "#2.2 uuid of \"c\" did not change"
+   fi
+   if [ "`uuid_of a`" != "${uuid_a}" -o "`uuid_of b`" != "${uuid_b}" ]
+   then
+      fail "#2.3 reuuid by uuid changed other nodes"
+   fi
+
+   uuid_c="${new_uuid}"
+
+   log_verbose "----- #2 PASSED -----"
+
+   #
+   # 3: change multiple nodes
+   #
+   if ! run_mulle_sourcetree -N reuuid a c
+   then
+      fail "#3.1 reuuid of two nodes failed"
+   fi
+
+   if [ "`uuid_of a`" = "${uuid_a}" -o "`uuid_of c`" = "${uuid_c}" ]
+   then
+      fail "#3.2 uuids of \"a\" and \"c\" did not change"
+   fi
+   if [ "`uuid_of b`" != "${uuid_b}" ]
+   then
+      fail "#3.3 reuuid changed a node that was not named"
+   fi
+
+   log_verbose "----- #3 PASSED -----"
+
+   #
+   # 4: an unknown node is an error, unless --if-present is given
+   #
+   if run_mulle_sourcetree --mulle-no-errors -N reuuid "nosuchnode"
+   then
+      fail "#4.1 reuuid of an unknown node succeeded unexpectedly"
+   fi
+
+   if ! run_mulle_sourcetree -N reuuid --if-present "nosuchnode"
+   then
+      fail "#4.2 reuuid --if-present of an unknown node failed"
+   fi
+
+   log_verbose "----- #4 PASSED -----"
+
+   #
+   # 5: without arguments all nodes change
+   #
+   uuid_a="`uuid_of a`"
+   uuid_b="`uuid_of b`"
+   uuid_c="`uuid_of c`"
+
+   if ! run_mulle_sourcetree -N reuuid
+   then
+      fail "#5.1 reuuid of all nodes failed"
+   fi
+
+   if [ "`uuid_of a`" = "${uuid_a}" -o \
+        "`uuid_of b`" = "${uuid_b}" -o \
+        "`uuid_of c`" = "${uuid_c}" ]
+   then
+      fail "#5.2 reuuid did not change all nodes"
+   fi
+
+   log_verbose "----- #5 PASSED -----"
+}
+
+
+main()
+{
+   local directory
+
+   r_make_tmp_directory || exit 1
+   directory="${RVAL}"
+   cd "${directory}" || exit 1
+
+   r_physicalpath "${directory}"
+   MULLE_VIRTUAL_ROOT="${RVAL}"
+
+   test_run
+
+   cd ..
+   rmdir_safer "${directory}"
+
+   log_info "----- ALL PASSED -----"
+}
+
+
+init()
+{
+   MULLE_SOURCETREE="${MULLE_SOURCETREE:-${PWD}/../../mulle-sourcetree}"
+   [ -x "${MULLE_SOURCETREE}" ] || fail "mulle-sourcetree not found (${MULLE_SOURCETREE})"
+}
+
+
+init "$@"
+main "$@"
