@@ -177,6 +177,12 @@ sourcetree::reuuid::main()
    local OPTION_FUZZY='YES'
    local OPTION_REGEX='NO'
 
+   #
+   # this is the repair path, we must be able to read broken UUIDs (and
+   # replace them)
+   #
+   MULLE_SOURCETREE_ALLOW_MALFORMED_UUID='YES'
+
    while [ $# -ne 0 ]
    do
       case "$1" in

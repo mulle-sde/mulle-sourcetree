@@ -32,6 +32,18 @@
 MULLE_SOURCETREE_NODELINE_SH='included'
 
 
+#
+# A UUID is 8-4-4-4-12 hex digits. We are strict about this on purpose:
+# the database is keyed by the UUID, and every walk (sync, status, views)
+# enumerates the database with the exact same 36 character glob. A UUID of a
+# different length makes a node invisible, and nobody notices until a build
+# blows up much later. It is much better to refuse to read such a config.
+#
+# MEMO: the pattern is spelled out inline, because zsh does not expand a
+#       variable into a pattern in a `case` statement (without GLOB_SUBST).
+#
+
+
 sourcetree::nodeline::r_get_address()
 {
    RVAL="${*%%;*}"
@@ -220,6 +232,34 @@ sourcetree::nodeline::parse()
    [ -z "${_address}" ]   && _internal_fail "_address is empty in \"${nodeline}\""
    [ -z "${_nodetype}" ]  && _internal_fail "_nodetype is empty in \"${nodeline}\""
    [ -z "${_uuid}" ]      && _internal_fail "_uuid is empty in \"${nodeline}\""
+
+   #
+   # The repair commands (reuuid, doctor --fix-uuid) must be able to read a
+   # config that still contains a malformed UUID. They set this flag.
+   #
+   if [ "${MULLE_SOURCETREE_ALLOW_MALFORMED_UUID:-}" != 'YES' ]
+   then
+      case "${_uuid}" in
+         [0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]-[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]-[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]-[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]-[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f])
+         ;;
+
+         *)
+            local configfile
+
+            configfile=""
+            if [ ! -z "${SOURCETREE_CURRENT_CONFIGFILE:-}" ]
+            then
+               configfile=" in \"${SOURCETREE_CURRENT_CONFIGFILE#"${MULLE_VIRTUAL_ROOT}/"}\""
+            fi
+
+            fail "Malformed UUID \"${_uuid}\" (${#_uuid} characters) in node line${configfile}:
+${nodeline}
+A UUID must be 8-4-4-4-12 hex digits, like 01234567-89AB-CDEF-0123-456789ABCDEF.
+Otherwise the node becomes invisible to \"sync\" and \"status\".
+Repair the config or run \"mulle-sourcetree reuuid\"."
+         ;;
+      esac
+   fi
 
    # correct some legacy stuff, because i was too lazy to write a script
    # probably only used by MulleObjCOSFoundation

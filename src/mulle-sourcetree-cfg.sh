@@ -155,6 +155,9 @@ sourcetree::cfg::__common_configfile()
    _configfile="${RVAL}"
    _fallback_configfile=
 
+   # so diagnostics (e.g. malformed UUIDs) can name the file they came from
+   SOURCETREE_CURRENT_CONFIGFILE="${_configfile}"
+
    # this is usually the share dir
    # we get something like .mulle/share/sourcetree/config here
    if [ ! -z "${SOURCETREE_FALLBACK_CONFIG_DIR}" ]

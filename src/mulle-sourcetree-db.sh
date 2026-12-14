@@ -940,6 +940,10 @@ sourcetree::db::fetch_evaledurl_for_uuid()
 #
 # can't do it without an array
 #
+# MEMO: this is deliberately the exact 36 character UUID pattern. A node with
+#       a malformed UUID is rejected by sourcetree::nodeline::parse, so it can
+#       never end up in the database unnoticed.
+#
 sourcetree::db::r_files()
 {
    shell_enable_nullglob
