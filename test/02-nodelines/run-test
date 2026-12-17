@@ -18,7 +18,7 @@ run_test_1()
 {
    local nodeline
 
-   nodeline="address;nodetype;marks;uuid;url;branch;tag;fetchoptions;userinfo"
+   nodeline="address;nodetype;marks;01234567-89AB-CDEF-0123-456789ABCDEF;url;branch;tag;fetchoptions;userinfo"
 
    local name
 
@@ -43,7 +43,7 @@ run_test_1()
    [ "${_marks}"        = "marks" ]        || fail "wrong marks \"${_marks}\""
    [ "${_fetchoptions}" = "fetchoptions" ] || fail "wrong nodetype \"${_fetchoptions}\""
    [ "${_raw_userinfo}" = "userinfo" ]     || fail "wrong userinfo \"${_raw_userinfo}\""
-   [ "${_uuid}"         = "uuid" ]         || fail "wrong uuid \"${_uuid}\""
+   [ "${_uuid}"         = "01234567-89AB-CDEF-0123-456789ABCDEF" ] || fail "wrong uuid \"${_uuid}\""
 
    local printed
 
@@ -68,7 +68,7 @@ run_test_2()
    local _url
    local _userinfo
 
-   sourcetree::nodeline::parse "whatever;xyz;;uuid-required;abc"
+   sourcetree::nodeline::parse "whatever;xyz;;01234567-89AB-CDEF-0123-456789ABCDEF;abc"
 
    [ "${_url}"     = "abc" ]          || fail "wrong name \"${_url}\""
    [ "${_address}" = "whatever" ]     || fail "wrong address \"${_address}\""
@@ -78,9 +78,26 @@ run_test_2()
    [ -z "${_marks}"        ]          || fail "wrong marks \"${_marks}\""
    [ -z "${_fetchoptions}" ]          || fail "wrong nodetype \"${_fetchoptions}\""
    [ -z "${_raw_userinfo}" ]          || fail "wrong userinfo \"${_raw_userinfo}\""
-   [ "${_uuid}" = "uuid-required" ]   || fail "wrong uuid \"${_uuid}\""
+   [ "${_uuid}" = "01234567-89AB-CDEF-0123-456789ABCDEF" ] || fail "wrong uuid \"${_uuid}\""
 }
 
+
+
+#
+# A malformed UUID must be rejected, unless the repair commands ask for it.
+#
+run_test_3()
+{
+   if ( sourcetree::nodeline::parse "address;nodetype;marks;uuid;url" ) 2>/dev/null
+   then
+      fail "malformed UUID was not rejected"
+   fi
+
+   if ! ( MULLE_SOURCETREE_ALLOW_MALFORMED_UUID=YES; sourcetree::nodeline::parse "address;nodetype;marks;uuid;url" ) 2>/dev/null
+   then
+      fail "malformed UUID was rejected, though MULLE_SOURCETREE_ALLOW_MALFORMED_UUID is set"
+   fi
+}
 
 
 main()
@@ -96,6 +113,9 @@ main()
 
    run_test_2
    log_verbose "----- #2 PASSED -----"
+
+   run_test_3
+   log_verbose "----- #3 PASSED -----"
 
    log_info "----- ALL PASSED -----"
 }

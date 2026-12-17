@@ -33,14 +33,20 @@ run_mulle_sourcetree()
 #
 # part is a plain repository
 #
-# owner embeds part as an unbuilt constituent "src/part"
+# late is a plain repository that owner depends on
+#
+# owner embeds part as an unbuilt constituent "src/part" and depends on late
 #
 # dependent declares part, but not owner
 #
 # other declares owner, so owner is only reachable through other
 #
 # This mirrors MulleUIApplication declaring MulleObjCTimeFoundation, which is a
-# constituent of MulleFoundationBase (reachable through MulleFoundation).
+# constituent of MulleFoundationBase (reachable through MulleFoundation). The
+# "late" dependency mirrors an amalgamation (MulleWebFoundation) that depends
+# on a node (expat), which the walk only reaches through the amalgamation
+# itself. Hoisting the amalgamation in front of the dependent must take that
+# dependency along, or the amalgamation would be built before it.
 #
 _setup_demo_repo_part()
 {
@@ -51,6 +57,18 @@ _setup_demo_repo_part()
    redirect_exekutor VERSION echo "1.0.0"
    exekutor git add VERSION
    exekutor git commit -m "part: initial version"
+}
+
+
+_setup_demo_repo_late()
+{
+   local reporoot="$1"
+
+   exekutor git init --initial-branch=master
+
+   redirect_exekutor VERSION echo "1.0.0"
+   exekutor git add VERSION
+   exekutor git commit -m "late: initial version"
 }
 
 
@@ -66,8 +84,11 @@ _setup_demo_repo_owner()
                             --marks "no-build,no-share-shirk,no-singlephase" \
                             "file://${reporoot}/part"
    [ -d .mulle ] || fail "failed add part to owner"
+   run_mulle_sourcetree add --nodetype git \
+                            --marks "no-singlephase" \
+                            "file://${reporoot}/late"
    exekutor git add VERSION .mulle
-   exekutor git commit -m "owner: initial version with embedded part"
+   exekutor git commit -m "owner: initial version with embedded part and late"
 }
 
 
@@ -108,6 +129,7 @@ setup_demo_repos()
    (
       set -e
       mkdir_if_missing "$1/part"      && exekutor cd "$1/part"      && _setup_demo_repo_part "$1"
+      mkdir_if_missing "$1/late"      && exekutor cd "$1/late"      && _setup_demo_repo_late "$1"
       mkdir_if_missing "$1/owner"     && exekutor cd "$1/owner"     && _setup_demo_repo_owner "$1"
       mkdir_if_missing "$1/dependent" && exekutor cd "$1/dependent" && _setup_demo_repo_dependent "$1"
       mkdir_if_missing "$1/other"     && exekutor cd "$1/other"     && _setup_demo_repo_other "$1"
@@ -155,7 +177,8 @@ main()
       fail "update failed unexpectedly"
    fi
 
-   local expected="other/owner
+   local expected="other/owner/late
+other/owner
 dependent
 other"
 
@@ -194,6 +217,27 @@ declarations:
    esac
 
    log_info "----- #2 PASSED -----"
+
+   #
+   # The dependency of the amalgamation must stay in front of it, even though
+   # the walk only reaches it through the amalgamation.
+   #
+   local lateno
+   local ownerno
+
+   lateno="`printf '%s\n' "${names}" | grep -n -x "other/owner/late" | cut -d: -f1`"
+   ownerno="`printf '%s\n' "${names}" | grep -n -x "other/owner" | cut -d: -f1`"
+
+   if [ -z "${lateno}" -o -z "${ownerno}" -o ${lateno} -ge ${ownerno} ]
+   then
+      fail "the dependency \"other/owner/late\" should be crafted before \"other/owner\"
+got
+---
+${names}
+---"
+   fi
+
+   log_info "----- #3 PASSED -----"
 
    log_info "----- ALL PASSED -----"
    cd /

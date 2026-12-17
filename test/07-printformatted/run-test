@@ -31,13 +31,13 @@ run_test_2()
 {
    local nodeline
 
-   nodeline="address;nodetype;marks;uuid;url;branch;tag;fetchoptions;userinfo"
+   nodeline="address;nodetype;marks;01234567-89AB-CDEF-0123-456789ABCDEF;url;branch;tag;fetchoptions;userinfo"
 
    local printed
    local expected
 
    printed="`sourcetree::nodeline::printf "${nodeline}" "" "%b;%t;%f;%i;%u;%_;%m;%n;%a" `"
-   expected="branch;tag;fetchoptions;userinfo;url;uuid;marks;nodetype;address"
+   expected="branch;tag;fetchoptions;userinfo;url;01234567-89AB-CDEF-0123-456789ABCDEF;marks;nodetype;address"
 
    [ "${expected}" = "${printed}" ]     || \
       fail "printed nodeline differs \"${printed}\" vs. \"${expected}\""

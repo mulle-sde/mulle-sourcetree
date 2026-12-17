@@ -380,27 +380,29 @@ sourcetree::craftorder::_shadow_map_get()
 #
 # An in-order walk emits the dependencies of a node before the node. So a node
 # that is moved forward must have all of its (buildable) dependencies emitted
-# already. If that is not the case, the node is rather left where it is, or
-# the dependent keeps its declared node (see r_remove_amalgamated).
+# already. If that is not the case, the caller pulls the dependencies forward
+# along with the node (see _emit_line_with_dependencies).
 #
 # This reads the sourcetree config of the node, which is what the walk used
 # as well. Conditional marks are ignored, which makes the check conservative.
 #
-sourcetree::craftorder::r_dependencies_are_met()
+#
+# RVAL: newline separated names of the buildable dependencies of the node.
+#       Returns 1 if the node has no sourcetree config to read.
+#
+sourcetree::craftorder::r_dependencies()
 {
    local ownerline="$1"
-   local emitted="$2"
 
    local configfile
    local directory
    local line
    local marks
    local name
+   local names
    local nodetype
    local ownername
    local rest
-
-   RVAL='YES'
 
    directory="${ownerline%;*}"
 
@@ -424,7 +426,7 @@ sourcetree::craftorder::r_dependencies_are_met()
       configfile="${directory}/.mulle/share/sourcetree/config"
    else
       # no config, so no dependencies to violate
-      return 0
+      return 1
    fi
 
    r_basename "${directory}"
@@ -473,15 +475,144 @@ sourcetree::craftorder::r_dependencies_are_met()
          continue
       fi
 
-      if ! find_line "${emitted}" "${name}"
-      then
-         log_fluff "Dependency \"${name}\" of amalgamation \"${ownername}\" is not built yet"
-         RVAL='NO'
-         return 0
-      fi
+      r_add_line "${names}" "${name}"
+      names="${RVAL}"
    done < "${configfile}"
 
+   RVAL="${names}"
    return 0
+}
+
+
+sourcetree::craftorder::r_dependencies_are_met()
+{
+   local ownerline="$1"
+   local emitted="$2"
+
+   local dependencies
+   local name
+
+   if ! sourcetree::craftorder::r_dependencies "${ownerline}"
+   then
+      return 0
+   fi
+
+   dependencies="${RVAL}"
+
+   .foreachline name in ${dependencies}
+   .do
+      if ! find_line "${emitted}" "${name}"
+      then
+         log_fluff "Dependency \"${name}\" of \"${ownerline%;*}\" is not built yet"
+         return 1
+      fi
+   .done
+
+   return 0
+}
+
+
+#
+# RVAL: the craftorder line for a node with the given basename that is
+#       actually crafted. Shadowed constituents are skipped, they are
+#       provided by their amalgamation. Returns 1 if there is no such line.
+#
+sourcetree::craftorder::r_buildable_line_for_name()
+{
+   local lines="$1"
+   local name="$2"
+
+   local line
+   local marks
+
+   while IFS= read -r line
+   do
+      [ -z "${line}" ] && continue
+
+      marks="${line##*;}"
+      if sourcetree::marks::disable "${marks}" "share-shirk"
+      then
+         continue
+      fi
+
+      r_basename "${line%;*}"
+      if [ "${RVAL}" = "${name}" ]
+      then
+         RVAL="${line}"
+         return 0
+      fi
+   done <<< "${lines}"
+
+   return 1
+}
+
+
+#
+# Append line to RESULT, but emit the dependencies of the node that are still
+# missing before it. This keeps the build order correct when a node has to be
+# moved in front of a dependent but its own dependencies are still behind it
+# in the walk order.
+#
+# RESULT, EMITTED, EMITTING and HOISTED are provided by r_remove_amalgamated.
+#
+sourcetree::craftorder::_emit_line_with_dependencies()
+{
+   local line="$1"
+   local lines="$2"
+
+   local dependencies
+   local dep
+   local depline
+   local name
+
+   r_basename "${line%;*}"
+   name="${RVAL}"
+
+   if find_line "${EMITTED}" "${name}"
+   then
+      return 0
+   fi
+
+   # a cycle can not be satisfied, keep the walk order
+   if find_line "${EMITTING}" "${name}"
+   then
+      log_fluff "Cyclic dependency at \"${name}\", not pulling dependencies"
+      return 0
+   fi
+
+   r_add_line "${EMITTING}" "${name}"
+   EMITTING="${RVAL}"
+
+   if sourcetree::craftorder::r_dependencies "${line}"
+   then
+      dependencies="${RVAL}"
+
+      .foreachline dep in ${dependencies}
+      .do
+         if find_line "${EMITTED}" "${dep}"
+         then
+            .continue
+         fi
+
+         if sourcetree::craftorder::r_buildable_line_for_name "${lines}" "${dep}"
+         then
+            depline="${RVAL}"
+            sourcetree::craftorder::_emit_line_with_dependencies "${depline}" "${lines}"
+         fi
+      .done
+   fi
+
+   r_add_line "${RESULT}" "${line}"
+   RESULT="${RVAL}"
+   r_add_line "${EMITTED}" "${name}"
+   EMITTED="${RVAL}"
+
+   # the main loop must not emit this line again
+   r_add_line "${HOISTED}" "${name}"
+   HOISTED="${RVAL}"
+
+   r_remove_line_once "${EMITTING}" "${name}"
+   EMITTING="${RVAL}"
 }
 
 
@@ -492,9 +623,9 @@ sourcetree::craftorder::r_dependencies_are_met()
 # Removing the shadowed constituents is correct, but it also removes the build
 # order edge from a dependent of a constituent to the amalgamation that
 # provides it. So if the dependent is emitted before the amalgamation, the
-# amalgamation is moved in front of the dependent (if that does not break the
-# order of its own dependencies). Otherwise the declared node is kept, which
-# is slower but keeps the order correct.
+# amalgamation is moved in front of the dependent. If its own dependencies are
+# still behind it in the walk order, they are pulled forward as well, so the
+# moved amalgamation is never built before them.
 #
 sourcetree::craftorder::r_remove_amalgamated()
 {
@@ -552,6 +683,12 @@ sourcetree::craftorder::r_remove_amalgamated()
    local emitted
    local hoisted
    local LOOP_GUARD
+
+   # used by _emit_line_with_dependencies
+   local RESULT
+   local EMITTED
+   local EMITTING
+   local HOISTED
 
    .foreachline line in ${lines}
    .do
@@ -616,16 +753,23 @@ sourcetree::craftorder::r_remove_amalgamated()
             hoisted="${RVAL}"
          else
             #
-            # The amalgamation depends on nodes that are built later, so it
-            # can't move forward. Keep the declared node instead: its library
-            # is a valid stand-in and the build order stays correct.
+            # The amalgamation depends on nodes that the walk placed behind
+            # it. Pull the amalgamation and its dependencies forward, so it
+            # ends up in front of the dependent without being built before
+            # its own dependencies.
             #
-            log_debug "Kept ${line%%;*} as amalgamation ${ownername} can not move forward"
+            log_debug "Move amalgamation ${ownername} and its dependencies in front of ${line%%;*}"
 
-            r_add_line "${result}" "${line}"
-            result="${RVAL}"
-            r_add_line "${emitted}" "${name}"
-            emitted="${RVAL}"
+            RESULT="${result}"
+            EMITTED="${emitted}"
+            EMITTING=""
+            HOISTED="${hoisted}"
+
+            sourcetree::craftorder::_emit_line_with_dependencies "${ownerline}" "${lines}"
+
+            result="${RESULT}"
+            emitted="${EMITTED}"
+            hoisted="${HOISTED}"
          fi
          .continue
       fi

@@ -1,3 +1,13 @@
+## 1.9.1
+
+fix: keep a hoisted amalgamation behind its own dependencies
+
+* `craftorder` used to hoist an amalgamation in front of a dependent that declared one of its shadowed constituents without checking that the amalgamation's own dependencies had been emitted yet, so the amalgamation could be crafted before them (e.g. `MulleWebFoundation` before `expat`, which made the `expat` library unavailable to the amalgamation's builds)
+* when the amalgamation's dependencies are still behind it in the walk order, the amalgamation is now moved forward *together with* them, so a hoisted amalgamation is never built before its own dependencies
+* the "can the amalgamation move forward" test used to return success for unmet dependencies (its caller tested the exit status, not ``RVAL``), which made the fallback unreachable; it now reports each dependency that is still missing
+* added a craftorder regression case for an amalgamation that depends on a node the walk only reaches through the amalgamation
+* test fixes for the strict UUID validation from 1.9.0: ``02-nodelines``, ``03-db`` and ``07-printformatted`` used placeholder UUIDs that are no longer accepted
+
 ## 1.9.0
 
 feature: reject malformed UUIDs in node lines

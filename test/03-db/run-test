@@ -50,23 +50,31 @@ main()
    local nodeline
    local sourcenodeline
 
+   local uuid1
+   local uuid2
+   local uuid3
+
+   uuid1="00000000-0000-4000-8000-000000000001"
+   uuid2="00000000-0000-4000-8000-000000000002"
+   uuid3="00000000-0000-4000-8000-000000000003"
+
    # just store some cruft in nodeline, easier for testing
    sourcetree::db::memorize "/" \
-                            1 \
+                            "${uuid1}" \
                             "text" \
                             "" \
                             "/filename" \
                             "" \
                             0
 
-   nodeline="`sourcetree::db::fetch_nodeline_for_uuid "/" 1`"
+   nodeline="`sourcetree::db::fetch_nodeline_for_uuid "/" "${uuid1}"`"
    expect "${nodeline}" "text"
-   nodeline="`sourcetree::db::fetch_filename_for_uuid "/" 1`"
+   nodeline="`sourcetree::db::fetch_filename_for_uuid "/" "${uuid1}"`"
    expect "${nodeline}" "/filename"
    log_verbose "----- #1 PASSED -----"
 
    sourcetree::db::memorize "/" \
-                            2 \
+                            "${uuid2}" \
                             "other" \
                             "owner" \
                             "/owner/other" \
@@ -75,15 +83,15 @@ main()
 
    local filenames
 
-   nodeline="`sourcetree::db::fetch_nodeline_for_uuid "/" 1`"
+   nodeline="`sourcetree::db::fetch_nodeline_for_uuid "/" "${uuid1}"`"
    expect "${nodeline}" "text"
-   nodeline="`sourcetree::db::fetch_nodeline_for_uuid "/" 2`"
+   nodeline="`sourcetree::db::fetch_nodeline_for_uuid "/" "${uuid2}"`"
    expect "${nodeline}" "other"
-   nodeline="`sourcetree::db::fetch_filename_for_uuid "/" 2`"
+   nodeline="`sourcetree::db::fetch_filename_for_uuid "/" "${uuid2}"`"
    expect "${nodeline}" "/owner/other"
    log_verbose "----- #2 PASSED -----"
 
-   if sourcetree::db::fetch_nodeline_for_uuid "/" 3
+   if sourcetree::db::fetch_nodeline_for_uuid "/" "${uuid3}"
    then
       _internal_fail "did find something unexpectedly"
    fi
@@ -93,12 +101,12 @@ main()
    #
    # forget one
    #
-   if ! sourcetree::db::forget "/" 2
+   if ! sourcetree::db::forget "/" "${uuid2}"
    then
       _internal_fail "could not forget 2"
    fi
 
-   if sourcetree::db::fetch_nodeline_for_uuid "/" 2
+   if sourcetree::db::fetch_nodeline_for_uuid "/" "${uuid2}"
    then
       _internal_fail "did not forget"
    fi
@@ -109,14 +117,14 @@ main()
    #
    # for zombiefication we need a proper nodeline
    # with a _nodetype
-   if ! sourcetree::db::forget "/" 1
+   if ! sourcetree::db::forget "/" "${uuid1}"
    then
       _internal_fail "did not forget"
    fi
 
    sourcetree::db::memorize "/" \
-                            1 \
-                            "_address;git;;1" \
+                            "${uuid1}" \
+                            "_address;git;;${uuid1}" \
                             "the_owner" \
                             "${PWD}/the_owner/_address" \
                             "" \
@@ -132,19 +140,19 @@ main()
       _internal_fail "internal_failed to zombify"
    fi
 
-   if ! sourcetree::db::fetch_nodeline_for_uuid "/" 1 > /dev/null
+   if ! sourcetree::db::fetch_nodeline_for_uuid "/" "${uuid1}" > /dev/null
    then
       _internal_fail "zombie doesn't respond anymore"
    fi
 
-   sourcetree::db::set_uuid_alive "/" 1
+   sourcetree::db::set_uuid_alive "/" "${uuid1}"
 
    if ! sourcetree::db::bury_zombies "/"
    then
       _internal_fail "internal_failed to bury"
    fi
 
-   if ! sourcetree::db::fetch_nodeline_for_uuid "/" 1 > /dev/null
+   if ! sourcetree::db::fetch_nodeline_for_uuid "/" "${uuid1}" > /dev/null
    then
       _internal_fail "alive node unfairly reaped before its time"
    fi
@@ -161,7 +169,7 @@ main()
       _internal_fail "internal_failed to zombify"
    fi
 
-   if ! sourcetree::db::fetch_nodeline_for_uuid "/" 1 > /dev/null
+   if ! sourcetree::db::fetch_nodeline_for_uuid "/" "${uuid1}" > /dev/null
    then
       _internal_fail "zombie doesn't respond anymore"
    fi
@@ -171,7 +179,7 @@ main()
       _internal_fail "internal_failed to bury"
    fi
 
-   if sourcetree::db::fetch_nodeline_for_uuid "/" 1
+   if sourcetree::db::fetch_nodeline_for_uuid "/" "${uuid1}"
    then
       _internal_fail "survived the zombie apocalypse"
    fi
