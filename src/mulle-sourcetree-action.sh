@@ -1377,6 +1377,46 @@ ${nodeline}"
 
 
 #
+# A shared node is fetched only once, even if several sourcetrees reference
+# it. Therefore the marks of the node, that got into the shared database
+# first, are in effect for all sourcetrees. If the node of this sourcetree
+# asks for incompatible marks (e.g. `all-load` vs `no-all-load`), tell the
+# user that its marks are being ignored, instead of silently picking a winner.
+#
+# _address and _marks of the current node must be set.
+#
+sourcetree::action::_warn_incompatible_marks()
+{
+   log_entry "sourcetree::action::_warn_incompatible_marks" "$@"
+
+   local database="$1"
+   local otheruuid="$2"
+
+   local othernodeline
+   local othermarks
+
+   sourcetree::db::r_fetch_nodeline_for_uuid "${database}" "${otheruuid}"
+   othernodeline="${RVAL}"
+   [ -z "${othernodeline}" ] && return 0
+
+   # address;nodetype;marks;uuid;... - don't use the nodeline helpers here,
+   # as they would clobber _address/_nodetype/_marks of the caller
+   othermarks="${othernodeline#*;}"
+   othermarks="${othermarks#*;}"
+   othermarks="${othermarks%%;*}"
+
+   if ! sourcetree::marks::compatible_with_marks "${othermarks}" "${_marks}"
+   then
+      _log_warning "Node \"${_address}\" is already in the shared stash with different marks.
+${C_INFO}There: ${othermarks}
+${C_INFO}Here:  ${_marks}
+${C_INFO}The marks of the node already in the stash win, the marks of this node are ignored."
+   fi
+
+   return 0
+}
+
+
 # The node must be globally defined by
 #
 # _address
@@ -1699,6 +1739,8 @@ but it is not required"
             # this is _address is already taken
             _log_fluff "Filename \"${filename}\" is already used by \
 node \"${otheruuid}\" in database \"${database}\". Skip it."
+            sourcetree::action::_warn_incompatible_marks "${database}" "${otheruuid}"
+
             # don't set alive though
             # RVAL="${otheruuid}" (or set other alive ?)
             RVAL=
