@@ -1,0 +1,164 @@
+#! /bin/sh
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
+export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+
+# Stub functions for log_walk_* to avoid "command not found" errors
+log_walk_entry() { :; }
+log_walk_debug() { :; }
+
+run_mulle_sourcetree()
+{
+   log_fluff "####################################" >&2
+   log_fluff ${MULLE_SOURCETREE} ${MULLE_SOURCETREE_FLAGS:-} "$@" >&2
+   log_fluff "####################################" >&2
+
+   (
+      set +e
+
+      MULLE_SOURCETREE_LIBEXEC_DIR="`${MULLE_SOURCETREE} libexec-dir`"
+
+      . "${MULLE_SOURCETREE}" ${MULLE_SOURCETREE_FLAGS:-} "$@"
+   )
+}
+
+
+#
+# A stash entry that is a broken symlink (e.g. a symlink into a local project
+# that has moved away) can't be noticed by timestamp comparisons. `status`
+# reports it as "broken", but `dbstatus` is what `mulle-sde fetch` asks, so
+# it must say "needs sync" (2) instead of "up-to-date" (0). Otherwise the
+# repair code in `sync`, which removes broken symlinks, never runs.
+#
+run_test()
+{
+   local directory="$1"
+
+   local archives="${directory}/archives"
+   local project="${directory}/project"
+   local stash="${directory}/stash"
+
+   mkdir_if_missing "${archives}/bar"
+   redirect_exekutor VERSION echo "1.0.0"
+   (
+      cd "${archives}" && exekutor tar cfz bar.tar.gz bar
+   ) || exit 1
+
+   (
+      cd "${project}" || exit 1
+
+      MULLE_SOURCETREE_STASH_DIR="${stash}"
+      export MULLE_SOURCETREE_STASH_DIR
+
+      if ! run_mulle_sourcetree -N -s add --nodetype tar \
+                                 --url "file://${archives}/bar.tar.gz" \
+                                 "bar"
+      then
+         fail "add of bar failed unexpectedly"
+      fi
+
+      if ! run_mulle_sourcetree -N -s --share sync
+      then
+         fail "sync failed unexpectedly"
+      fi
+
+      if [ ! -d "${stash}/bar" ]
+      then
+         fail "bar was not fetched into the stash"
+      fi
+
+      local rc
+
+      run_mulle_sourcetree -N -s --share dbstatus
+      rc=$?
+      if [ ${rc} -ne 0 ]
+      then
+         fail "dbstatus returned ${rc}, expected 0 for a freshly synced sourcetree"
+      fi
+
+      log_verbose "----- #1 PASSED -----"
+
+      #
+      # Replace the stash entry with a symlink whose target doesn't exist.
+      # Create the symlink while the target exists (Windows/MSYS needs this)
+      # and then remove the target.
+      #
+      rm -rf "${stash}/bar"
+      mkdir_if_missing "${directory}/gone"
+      if ! exekutor ln -s "${directory}/gone" "${stash}/bar"
+      then
+         fail "could not create the symlink for the test"
+      fi
+      rmdir_safer "${directory}/gone"
+
+      if [ ! -L "${stash}/bar" ] || [ -e "${stash}/bar" ]
+      then
+         fail "broken symlink setup failed (${stash}/bar)"
+      fi
+
+      run_mulle_sourcetree -N -s --share dbstatus
+      rc=$?
+      if [ ${rc} -ne 2 ]
+      then
+         fail "dbstatus returned ${rc}, expected 2 for a broken symlink in the stash"
+      fi
+
+      log_verbose "----- #2 PASSED -----"
+
+      MULLE_SOURCETREE_STASH_DIR=
+      export MULLE_SOURCETREE_STASH_DIR
+   ) || exit 1
+}
+
+
+main()
+{
+   MULLE_SOURCETREE_FLAGS="$@"
+
+   _options_mini_main "$@" && set -x
+
+   local directory
+
+   r_make_tmp_directory || exit 1
+   directory="${RVAL}"
+
+   local project
+   local stash
+
+   project="${directory}/project"
+   stash="${directory}/stash"
+
+   (
+      mkdir_if_missing "${project}" &&
+      cd "${project}" &&
+      run_test "${directory}"
+   ) || exit 1
+
+   log_info "----- ALL PASSED -----"
+   cd ..
+   rmdir_safer "${directory}"
+}
+
+
+init()
+{
+   MULLE_SOURCETREE="${MULLE_SOURCETREE:-${PWD}/../../mulle-sourcetree}"
+   MULLE_SOURCETREE_LIBEXEC_DIR="`${MULLE_SOURCETREE} library-path`" || exit 1
+
+   . "${MULLE_SOURCETREE_LIBEXEC_DIR}/mulle-sourcetree-node.sh"     || exit 1
+   . "${MULLE_SOURCETREE_LIBEXEC_DIR}/mulle-sourcetree-nodeline.sh" || exit 1
+   . "${MULLE_SOURCETREE_LIBEXEC_DIR}/mulle-sourcetree-db.sh"       || exit 1
+   . "${MULLE_SOURCETREE_LIBEXEC_DIR}/mulle-sourcetree-callback.sh" || exit 1
+   . "${MULLE_SOURCETREE_LIBEXEC_DIR}/mulle-sourcetree-sync.sh"     || exit 1
+}
+
+
+init "$@"
+main "$@"
