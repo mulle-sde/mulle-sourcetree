@@ -1,0 +1,140 @@
+#! /bin/sh
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
+export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+
+# Stub functions for log_walk_* to avoid "command not found" errors
+log_walk_entry() { :; }
+log_walk_debug() { :; }
+
+#
+# A node that is already in the (shared) database under the same address is
+# not fetched again for another sourcetree, so the marks of the first node
+# win. If the marks of the two nodes contradict each other (e.g. `all-load`
+# vs `no-all-load`), the user should be told, instead of silently ignoring
+# the marks of the second node.
+#
+run_test()
+{
+   local directory="$1"
+
+   local uuid
+   local otheruuid
+   local output
+
+   uuid="AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE"
+   otheruuid="11111111-2222-4333-8444-555555555555"
+
+   MULLE_VIRTUAL_ROOT="${directory}"
+   export MULLE_VIRTUAL_ROOT
+   SOURCETREE_DB_FILENAME=".mulle/var/sourcetree/db"
+   export SOURCETREE_DB_FILENAME
+
+   #
+   # the node of the other sourcetree, that already occupies the address
+   #
+   sourcetree::db::memorize "/" \
+                              "${otheruuid}" \
+                              "foo;tar;no-all-load;${otheruuid};https://example.com/foo.tar.gz;;;;" \
+                              "/" \
+                              "${directory}/stash/foo" \
+                              "" \
+                              "0" || fail "could not write database entry"
+
+   #
+   # this sourcetree wants all-load, which contradicts no-all-load
+   #
+   _address="foo"
+   _marks="all-load"
+
+   output="`sourcetree::action::_warn_incompatible_marks "/" "${otheruuid}" 2>&1`"
+   if ! printf "%s\n" "${output}" | grep -q "different marks"
+   then
+      fail "no warning for incompatible marks: \"${output}\""
+   fi
+
+   if ! printf "%s\n" "${output}" | grep -q "no-all-load"
+   then
+      fail "warning does not mention the marks of the other node: \"${output}\""
+   fi
+
+   log_verbose "----- #1 PASSED -----"
+
+   #
+   # same marks, no warning expected
+   #
+   _marks="no-all-load"
+
+   output="`sourcetree::action::_warn_incompatible_marks "/" "${otheruuid}" 2>&1`"
+   if printf "%s\n" "${output}" | grep -q "different marks"
+   then
+      fail "warning for compatible marks: \"${output}\""
+   fi
+
+   log_verbose "----- #2 PASSED -----"
+
+   #
+   # unknown uuid, nothing to compare, no warning and no error
+   #
+   _marks="all-load"
+
+   output="`sourcetree::action::_warn_incompatible_marks "/" "${uuid}" 2>&1`"
+   rc=$?
+   if [ ${rc} -ne 0 ]
+   then
+      fail "returned ${rc} for an unknown uuid"
+   fi
+
+   if printf "%s\n" "${output}" | grep -q "different marks"
+   then
+      fail "warning for an unknown uuid: \"${output}\""
+   fi
+
+   log_verbose "----- #3 PASSED -----"
+}
+
+
+main()
+{
+   MULLE_SOURCETREE_FLAGS="$@"
+
+   _options_mini_main "$@" && set -x
+
+   local directory
+
+   r_make_tmp_directory || exit 1
+   directory="${RVAL}"
+
+   (
+      mkdir_if_missing "${directory}/project" &&
+      cd "${directory}/project" &&
+      run_test "${directory}"
+   ) || exit 1
+
+   log_info "----- ALL PASSED -----"
+   cd ..
+   rmdir_safer "${directory}"
+}
+
+
+init()
+{
+   MULLE_SOURCETREE="${MULLE_SOURCETREE:-${PWD}/../../mulle-sourcetree}"
+   MULLE_SOURCETREE_LIBEXEC_DIR="`${MULLE_SOURCETREE} library-path`" || exit 1
+
+   . "${MULLE_SOURCETREE_LIBEXEC_DIR}/mulle-sourcetree-node.sh"     || exit 1
+   . "${MULLE_SOURCETREE_LIBEXEC_DIR}/mulle-sourcetree-nodeline.sh" || exit 1
+   . "${MULLE_SOURCETREE_LIBEXEC_DIR}/mulle-sourcetree-db.sh"       || exit 1
+   . "${MULLE_SOURCETREE_LIBEXEC_DIR}/mulle-sourcetree-action.sh"   || exit 1
+}
+
+
+init "$@"
+main "$@"
