@@ -110,6 +110,30 @@ sourcetree::dbstatus::main()
       return 2
    fi
 
+   #
+   # Timestamp comparisons can't notice that a stash entry is a broken
+   # symlink (e.g. a symlink into a local project, that has moved or isn't
+   # present on this machine). `status` reports it as "broken", but it's
+   # `dbstatus` that `mulle-sde fetch` consults to decide whether a sync is
+   # needed, so that it stays "up-to-date" and the repair code in `sync`
+   # never runs. Check the stashed files of the database cheaply for this.
+   #
+   local filenames
+   local filename
+
+   # fetch outside of .foreachline, which turns off globbing for the loop
+   # and would keep the database file glob from expanding
+   filenames="`sourcetree::db::fetch_all_filenames "${SOURCETREE_START}"`"
+
+   .foreachline filename in ${filenames}
+   .do
+      if [ -L "${filename}" ] && [ ! -e "${filename}" ]
+      then
+         log_warning "Needs sync as ${C_RESET_BOLD}${filename#${MULLE_USER_PWD}/}${C_WARNING} is a broken symlink"
+         return 2
+      fi
+   .done
+
    # Check if the stash directory has changed
    # Get the REAL environment value from mulle-env, not the one loaded from the database
    local env_stash_dir
